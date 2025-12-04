@@ -14,6 +14,7 @@ import os
 import time
 from typing import Dict, Any, List
 import pytest
+import pytest_asyncio
 from unittest.mock import AsyncMock, patch
 
 from mcp.types import CallToolRequest, CallToolRequestParams, ListToolsRequest
@@ -27,6 +28,7 @@ ALT_TEST_URL = "http://localhost:7701"
 ALT_TEST_URL_2 = "http://localhost:7702"
 TEST_API_KEY = "test_api_key_123"
 FINAL_TEST_KEY = "final_test_key"
+DISABLED_TOOLS = ["get-connection-settings", "update-connection-settings"]
 
 
 def generate_unique_index_name(prefix: str = "test") -> str:
@@ -93,13 +95,23 @@ def assert_text_content_response(
     return text
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def mcp_server():
     """Shared fixture for creating MCP server instances"""
     url = os.getenv("MEILI_HTTP_ADDR", TEST_URL)
     api_key = os.getenv("MEILI_MASTER_KEY")
 
     server = create_server(url, api_key)
+    yield server
+    server.cleanup()
+
+@pytest_asyncio.fixture
+async def disabled_tools_mcp_server():
+    """Shared fixture for creating MCP server instances with disabled tools"""
+    url = os.getenv("MEILI_HTTP_ADDR", TEST_URL)
+    api_key = os.getenv("MEILI_MASTER_KEY")
+
+    server = create_server(url, api_key, disabled_tools=DISABLED_TOOLS)
     yield server
     server.cleanup()
 
@@ -266,6 +278,14 @@ class TestMCPToolDiscovery:
         assert len(tools) == len(expected_tools)
         for tool_name in expected_tools:
             assert tool_name in tool_names
+
+    async def test_disabled_tools(self, disabled_tools_mcp_server):
+        """Test that disabled tools are not discoverable by MCP clients"""
+        tools = await simulate_list_tools(disabled_tools_mcp_server)
+        tool_names = [tool.name for tool in tools]
+
+        for tool_name in DISABLED_TOOLS:
+            assert tool_name not in tool_names
 
     async def test_tool_categorization(self, mcp_server):
         """Test that tools can be categorized for MCP client organization"""

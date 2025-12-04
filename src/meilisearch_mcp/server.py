@@ -1,3 +1,4 @@
+from logging import disable
 import asyncio
 import json
 import os
@@ -7,6 +8,11 @@ import mcp.types as types
 from mcp.server import Server, NotificationOptions
 from mcp.server.models import InitializationOptions
 import mcp.server.stdio
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
 
 from .client import MeilisearchClient
 from .chat import ChatManager
@@ -26,10 +32,10 @@ def json_serializer(obj: Any) -> str:
 
 
 def create_server(
-    url: str = "http://localhost:7700", api_key: Optional[str] = None
+    url: str = "http://localhost:7700", api_key: Optional[str] = None, disabled_tools: Optional[List[str]] = None
 ) -> "MeilisearchMCPServer":
     """Create and return a configured MeilisearchMCPServer instance"""
-    return MeilisearchMCPServer(url, api_key)
+    return MeilisearchMCPServer(url, api_key, disabled_tools=disabled_tools)
 
 
 class MeilisearchMCPServer:
@@ -38,6 +44,7 @@ class MeilisearchMCPServer:
         url: str = "http://localhost:7700",
         api_key: Optional[str] = None,
         log_dir: Optional[str] = None,
+        disabled_tools: Optional[List[str]] = None,
     ):
         """Initialize MCP server for Meilisearch"""
         # Set up logging directory
@@ -50,6 +57,7 @@ class MeilisearchMCPServer:
         self.meili_client = MeilisearchClient(url, api_key)
         self.chat_manager = ChatManager(self.meili_client.client)
         self.server = Server("meilisearch")
+        self.disabled_tools = disabled_tools
         self._setup_handlers()
 
     def update_connection(
@@ -71,7 +79,7 @@ class MeilisearchMCPServer:
         @self.server.list_tools()
         async def handle_list_tools() -> list[types.Tool]:
             """List available tools"""
-            return [
+            tools = [
                 types.Tool(
                     name="get-connection-settings",
                     description="Get current Meilisearch connection settings",
@@ -458,6 +466,9 @@ class MeilisearchMCPServer:
                     },
                 ),
             ]
+            if self.disabled_tools:
+                tools = [tool for tool in tools if tool.name not in self.disabled_tools]
+            return tools
 
         @self.server.call_tool()
         async def handle_call_tool(
@@ -804,10 +815,16 @@ class MeilisearchMCPServer:
 
 def main():
     """Main entry point"""
+    # Load environment variables from .env file if dotenv is available
+    if load_dotenv:
+        load_dotenv()
+    
     url = os.getenv("MEILI_HTTP_ADDR", "http://localhost:7700")
     api_key = os.getenv("MEILI_MASTER_KEY")
-
-    server = create_server(url, api_key)
+    disabled_tools_str = os.getenv("MEILI_DISABLED_TOOLS", "")
+    disabled_tools = [tool.strip() for tool in disabled_tools_str.split(",") if tool.strip()] if disabled_tools_str else []
+    
+    server = create_server(url, api_key, disabled_tools=disabled_tools)
     asyncio.run(server.run())
 
 
